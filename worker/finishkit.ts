@@ -21,6 +21,7 @@ const USES: Record<string, string> = {
   "food_grade.py": "Moves the food colour of a packshot toward the brand's real close-up photo.",
   "exposure.py": "One brightness gain on the whole picture, with the hue kept (--measure compares a product front with the picked draft). Never brighten one face or one object in code.",
   "patch_merge.py": "Keeps the real photo and takes from a render only the areas that had to change (--box, --ellipse), after it finds the render's small shift; it stops when the render moved the composition.",
+  "lock_measure.py": "Measures the locked product in a draft or final against its lock skeleton (--mask, or --white for the same plan on white): the width and height change and the shift of each side; it stops when the size changed by more than 1% and warns when the base moved.",
   "requirements.txt": "The Python packages, for the setup script (Python 3.12 or newer).",
 };
 

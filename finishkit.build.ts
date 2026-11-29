@@ -18,6 +18,7 @@ export const FINISH_FILES = [
   "food_grade.py",
   "exposure.py",
   "patch_merge.py",
+  "lock_measure.py",
   "requirements.txt",
 ] as const;
 
