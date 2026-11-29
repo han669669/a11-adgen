@@ -99,15 +99,16 @@ describe("engine v1: pictures", () => {
     await expect(batch.copyApprovedCheck(env, id, other.ideas[0]!.id)).rejects.toThrow("No idea");
   });
 
-  it("gives a final only to the 3 picked concepts: picks_save and final_render refuse a draft of another concept", async () => {
+  it("gives a final only to the 3 picked concepts: picks_save takes any draft, final_render refuses another concept (Devin Review)", async () => {
     const { env, raw, id, ideas } = await withConcepts();
     const ids = [ideas[0]!.id, ideas[1]!.id, ideas[2]!.id];
     await run(env, "ideas_pick", { batchId: id, ids });
     addDraft(raw, id, "r0", ids[0]!);
     addDraft(raw, id, "r5", ideas[5]!.id);
     await batch.ideasUpdate(env, [{ id: ids[0]!, finalPrompt: "Keep this photograph exactly; real layers, clean cut faces." }]);
-    await expect(batch.picksSave(env, id, [{ key: "renders/r5/0.jpg" }])).rejects.toThrow("not one of the 3 picked concepts");
-    await batch.picksSave(env, id, [{ key: "renders/r0/0.jpg" }]);
+    // The board saves all his picks at once, also a draft of a concept that is not picked.
+    await batch.picksSave(env, id, [{ key: "renders/r0/0.jpg" }, { key: "renders/r5/0.jpg" }]);
+    await expect(batch.finalRender(env, id, "renders/r5/0.jpg")).rejects.toThrow("not picked now");
     // The picks change after the pick: the old pick gets no final until its concept is picked again.
     await batch.ideasUpdate(env, [{ id: ids[0]!, picked: false }, { id: ideas[5]!.id, picked: true }]);
     await expect(batch.finalRender(env, id, "renders/r0/0.jpg")).rejects.toThrow("not picked now");

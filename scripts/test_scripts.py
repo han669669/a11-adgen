@@ -1534,9 +1534,6 @@ class CutoutScene(Tmp):
         self.assertIn("at least one --surface", exit_message(product_lock.cutout_scene, ns([])))
 
 
-if __name__ == "__main__":
-    sys.exit(unittest.main())
-
 
 class LockMeasure(Tmp):
     # Owner, 30-11-2026 (Intact engine 1 batch): the product keeps its real size. One draft made the unit 3.8% too narrow.
@@ -1569,6 +1566,28 @@ class LockMeasure(Tmp):
         msg = exit_message(self.run_, self.unit(x1=612))  # 8 px of 220: 3.6% too narrow
         self.assertIn("the product changed size: width -3.6%", msg)
 
+    def test_a_fixed_seam_does_not_hide_a_moved_outline(self):
+        # Devin Review: a bright seam that stays in place must not hold the right side at zero when the outline moves in.
+        # The outline is matched alone, so the narrower unit is refused (the seam can still pull the number).
+        def seamed(x1):
+            a = self.unit(x1=x1)
+            a[300:1000, 600:606] = 240
+            return a
+        lock = self.save("lock.png", seamed(620))
+        mask = np.zeros((1280, 1024), np.uint8)
+        mask[300:1000, 400:620] = 255
+        mpath = os.path.join(self.dir.name, "mask.png")
+        Image.fromarray(mask).save(mpath)
+        render = self.save("render.png", seamed(612))
+        msg = exit_message(lock_measure.main, ["--lock", lock, "--mask", mpath, "--render", render])
+        self.assertIn("the product changed size: width -", msg)
+
+    def test_a_black_and_white_pair_that_differs_only_in_shapes_is_refused(self):
+        lock = self.save("black.png", self.unit())
+        same = self.save("white.png", self.unit())  # a plan whose backdrop did not change: every pixel looks like product
+        msg = exit_message(lock_measure.main, ["--lock", lock, "--black", lock, "--white", same, "--render", lock])
+        self.assertIn("the mask covers 100% of the picture", msg)
+
     def test_a_moved_base_gets_a_warning(self):
         out = self.run_(self.unit(base_shift=-5))  # 5 px of 700 (0.7%): the circled base moved about 0.9%
         self.assertIn("warning: the base moved -5 px", out)
@@ -1579,3 +1598,7 @@ class LockMeasure(Tmp):
 
     def test_a_render_of_another_shape_is_refused(self):
         self.assertIn("does not have the shape", exit_message(self.run_, np.full((1024, 1024, 3), 150)))
+
+
+if __name__ == "__main__":
+    sys.exit(unittest.main())

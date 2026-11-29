@@ -591,17 +591,8 @@ export async function picksSave(env: Env, batchId: string, picks: { key: string;
   // a round 1 draft over the later round's final). A draft that failed its check, or has none, is refused.
   // A pick that already has a final stays valid, even after a later check.
   const eng = await env.DB.prepare("SELECT engine FROM batches WHERE id = ?").bind(batchId).first<{ engine: number }>();
-  // Engine 1: a draft may be of any concept (copyApprovedCheck), but only the 3 picked concepts get a final.
-  if (eng?.engine === 1 && picks.length) {
-    const on = await env.DB.prepare("SELECT id FROM ideas WHERE batch_id = ? AND picked = 1 AND id IN (SELECT value FROM json_each(?))")
-      .bind(batchId, JSON.stringify(ideaIds)).all<{ id: string }>();
-    const ok = new Set(on.results.map((r) => r.id));
-    const off = picks.find((p) => !ok.has(keys.get(p.key)!));
-    if (off)
-      throw new InputError(
-        `${off.key} is a draft of a concept that is not one of the 3 picked concepts. Only a picked concept gets a final: swap the picks first with ideas_update (picked false on one, picked true on this one, in one call; the unpicks run first).`,
-      );
-  }
+  // Engine 1: a draft may be of any concept (copyApprovedCheck), and the owner may pick any of them here (the board saves
+  // all his picks at once). final_render then makes a final only for a pick of one of the 3 picked concepts.
   if (eng?.engine === 3 && picks.length) {
     const ok = await eligibleKeys(env, batchId, { anyRound: true });
     const done = await env.DB.prepare("SELECT render_key FROM picks WHERE batch_id = ? AND final_render_id IS NOT NULL").bind(batchId).all<{ render_key: string }>();
@@ -742,7 +733,7 @@ export async function finalRender(env: Env, batchId: string, key: string) {
   if (!pick) throw new Error(`${key} is not a pick of batch ${batchId}.`);
   // Engine 1: drafts of any concept, but a final only for one of the 3 picked concepts (also when the picks changed later).
   if (pick.engine === 1 && pick.picked !== 1 && !pick.final_render_id)
-    throw new Error(`${key} is a draft of a concept that is not picked now. Only the 3 picked concepts get a final: swap the picks with ideas_update first.`);
+    throw new Error(`${key} is a draft of a concept that is not picked now. Only the 3 picked concepts get a final: swap the picks with ideas_update first (picked false on one and true on this one, in one call; the unpicks run first), and set its finalPrompt.`);
   // Engine v1: a high final asked for after the batch is done (for a pack, WI18) opens it again at 'finals', so nextStep
   // asks for the logo on that final ('finish') before 'done' again.
   const reopen = `UPDATE batches SET status = 'finals', updated_at = ? WHERE id = ? AND status IN ('drafts', 'board'${pick.engine === 1 ? ", 'done'" : ""})`;
