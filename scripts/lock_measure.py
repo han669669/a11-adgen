@@ -71,7 +71,7 @@ def product_mask(a, size):
         white = np.asarray(load(a.white, "the white layout").convert("RGB").resize(size, Image.LANCZOS), np.float32)
         m = 1 - (white - black).mean(axis=2) / 255  # a product pixel is the same on both backdrops
     m = m > 0.5
-    if m.mean() > MAX_COVER:
+    if not a.mask and m.mean() > MAX_COVER:  # a mask the owner of the batch made may cover a large product
         sys.exit(f"the mask covers {100 * m.mean():.0f}% of the picture: lay out --black with \"bg\": \"#000000\" and --white with "
                  "\"bg\": \"#FFFFFF\", from a plan with no \"shapes\", or give --mask")
     return m

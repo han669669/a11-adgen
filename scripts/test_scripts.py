@@ -1588,6 +1588,17 @@ class LockMeasure(Tmp):
         msg = exit_message(lock_measure.main, ["--lock", lock, "--black", lock, "--white", same, "--render", lock])
         self.assertIn("the mask covers 100% of the picture", msg)
 
+    def test_a_large_product_with_its_own_mask_is_measured(self):
+        # Devin Review: the 60% limit is for a black and white pair only; a mask of a large product is valid.
+        lock = self.save("lock.png", self.unit(x0=60, x1=960, y0=80, y1=1220))
+        mask = np.zeros((1280, 1024), np.uint8)
+        mask[80:1220, 60:960] = 255  # 78% of the picture
+        mpath = os.path.join(self.dir.name, "big.png")
+        Image.fromarray(mask).save(mpath)
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            lock_measure.main(["--lock", lock, "--mask", mpath, "--render", lock])
+        self.assertIn("ok: the product keeps the size of its lock", buf.getvalue())
+
     def test_a_moved_base_gets_a_warning(self):
         out = self.run_(self.unit(base_shift=-5))  # 5 px of 700 (0.7%): the circled base moved about 0.9%
         self.assertIn("warning: the base moved -5 px", out)
