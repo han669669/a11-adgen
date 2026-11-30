@@ -30,7 +30,7 @@ except ImportError:  # pragma: no cover - the requirements install it
     sys.exit("detail_merge.py needs opencv-python-headless: python3 -m pip install -r scripts/requirements.txt")
 
 CLAMP = 5.0  # px: a flow vector longer than this is a false match (a light pattern that differs), not a move
-MAX_MOVE = 4.0  # px: a 99th-percentile move above this means the final moved the composition
+MAX_MOVE = 4.0  # px: a 99th-percentile move, or a median move on the texture, above this means the final moved the composition
 
 
 def read(path, what, flags=cv2.IMREAD_COLOR):
@@ -46,21 +46,26 @@ def fine8(g):
 
 
 def flow_to(draft, final):
-    """For each draft pixel, where it is in the final: a smooth flow found on the fine detail only."""
+    """For each draft pixel, where it is in the final: a smooth flow found on the fine detail only. Also gives the median
+    move on the textured areas before the clamp: a whole final that moved shows there, a false match on a plain area does not."""
     ga = cv2.cvtColor(draft, cv2.COLOR_BGR2GRAY)
     gb = cv2.cvtColor(final, cv2.COLOR_BGR2GRAY)
+    fa, fb = fine8(ga), fine8(gb)
     dis = cv2.DISOpticalFlow_create(cv2.DISOPTICAL_FLOW_PRESET_MEDIUM)
-    f = dis.calc(fine8(ga), fine8(gb), None)
+    f = dis.calc(fa, fb, None)
     mag = np.hypot(f[..., 0], f[..., 1])
+    tex = (cv2.GaussianBlur(np.abs(fa.astype(np.float32) - 128), (0, 0), 3) > 6) & \
+          (cv2.GaussianBlur(np.abs(fb.astype(np.float32) - 128), (0, 0), 3) > 6)  # detail in both pictures
+    coherent = float(np.median(mag[tex])) if tex.sum() > 0.01 * tex.size else 0.0
     f[mag > CLAMP] = 0
-    return np.dstack([cv2.GaussianBlur(f[..., i], (0, 0), 15) for i in range(2)])
+    return np.dstack([cv2.GaussianBlur(f[..., i], (0, 0), 15) for i in range(2)]), coherent
 
 
 def merge(draft, final, sigma, draft_only=None):
     H, W = final.shape[:2]
     dr = cv2.resize(draft, (W, H), interpolation=cv2.INTER_LANCZOS4)
-    fl = flow_to(dr, final)
-    move = float(np.percentile(np.hypot(fl[..., 0], fl[..., 1]), 99))
+    fl, coherent = flow_to(dr, final)
+    move = max(float(np.percentile(np.hypot(fl[..., 0], fl[..., 1]), 99)), coherent)
     gx, gy = np.meshgrid(np.arange(W, dtype=np.float32), np.arange(H, dtype=np.float32))
     fw = cv2.remap(final.astype(np.float32), gx + fl[..., 0], gy + fl[..., 1], cv2.INTER_CUBIC, borderMode=cv2.BORDER_REFLECT)
     d = dr.astype(np.float32)
@@ -95,7 +100,7 @@ def main(argv=None):
         only = (m > 127).astype(np.float32)
     out, move = merge(draft, final, a.sigma, only)
     if move > MAX_MOVE:
-        sys.exit(f"the final moved the composition (99% of the moves under {move:.1f} px, limit {MAX_MOVE:.0f}): "
+        sys.exit(f"the final moved the composition (a move of {move:.1f} px, limit {MAX_MOVE:.0f}): "
                  "render it again with \"keep the exact composition\"")
     cv2.imwrite(a.out, out, [cv2.IMWRITE_JPEG_QUALITY, 96])
     print(f"ok: the draft's light with the final's detail under {a.sigma:g} px (final moved up to {move:.1f} px) -> {a.out}")

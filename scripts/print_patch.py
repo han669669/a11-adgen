@@ -94,6 +94,10 @@ def disc(sk, rd, b, occ, rng):
     pap = ring & (rg >= np.percentile(rg[ring], 40))  # the paper of the ring, not its shadows or print
     rp, sp = np.median(rd[pap], 0), np.median(skw[pap], 0)
     inn = dw > 0.5
+    if occ is not None:  # the black point comes from the badge that shows, never from the object in front
+        inn &= occ < 0.5
+        if inn.sum() < 100:
+            sys.exit("print_patch: too little of the badge shows round --occluder to match its black")
     rb = np.percentile(rd[inn & (rg < DARK)], 20, 0) if (inn & (rg < DARK)).any() else np.percentile(rd[inn], 5, 0)
     sb = np.percentile(skw[inn], 5, 0)
     gain = (rp - rb) / np.maximum(sp - sb, 1)

@@ -563,6 +563,9 @@ describe("engine v1 lessons of the Durian batch (owner, 28-11-2026)", () => {
     const wild = text("wild", { brand: "drora", batchId: "b0c7ee31-88a8-4aff-ab33-a152e0a53920" });
     for (const t of ["scripts/tone_match.py (WI32)", "scripts/print_patch.py (WI30)", "(WI31)", "made from the real logo's alpha"]) expect(wild).toContain(t);
     const final = text("final", { batchId: "b0c7ee31-88a8-4aff-ab33-a152e0a53920" });
-    for (const t of ["scripts/detail_merge.py first, WI29", "scripts/print_patch.py (WI30)", "scripts/paper_clean.py (WI31)"]) expect(final).toContain(t);
+    for (const t of ["scripts/detail_merge.py first, WI29", "scripts/print_patch.py (WI30)", "scripts/paper_clean.py (WI31)",
+      "engine 1: no product_lock.py reprint of a whole face"]) expect(final).toContain(t);
+    // Engines 2 and 3 keep the reprint of a flat printed face in step 6.
+    expect(final).toContain("for a flat printed face that looks at the camera put the real print back with scripts/product_lock.py reprint");
   });
 });

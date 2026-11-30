@@ -56,8 +56,9 @@ def read(path, what, flags=cv2.IMREAD_COLOR):
     return im
 
 
-def clean(rd, region, smooth_of, feather):
-    """rd: float BGR. region: where to clean. smooth_of(P) gives the new broad paper tone S from the ink-free paper P."""
+def clean(rd, region, smooth_of, feather, allowed):
+    """rd: float BGR. region: where to clean. smooth_of(P) gives the new broad paper tone S from the ink-free paper P.
+    allowed: the face mask as given (keeps taken out); the soft blend never goes past it."""
     g = rd.mean(2)
     loc = cv2.dilate(cv2.GaussianBlur(g, (0, 0), 1), np.ones((13, 13), np.uint8))
     sat = rd.max(2) - rd.min(2)
@@ -73,7 +74,7 @@ def clean(rd, region, smooth_of, feather):
     a = cv2.GaussianBlur(a.astype(np.float32), (0, 0), 0.6)[..., None]
     ink_px = rd * (S / np.maximum(P, 1))  # the render's own ink, on the new paper
     res = ink_px * a + (S + tex) * (1 - a)
-    f = cv2.GaussianBlur(region.astype(np.float32), (0, 0), feather)[..., None]
+    f = (cv2.GaussianBlur(region.astype(np.float32), (0, 0), feather) * allowed)[..., None]
     return res * f + rd * (1 - f)
 
 
@@ -144,7 +145,8 @@ def main(argv=None):
     fm = read(a.face, "face mask", cv2.IMREAD_GRAYSCALE)
     if fm.shape != rd.shape[:2]:
         sys.exit(f"--face is {fm.shape[1]}x{fm.shape[0]}, the render is {rd.shape[1]}x{rd.shape[0]}: they must be the same size")
-    face = cv2.erode((fm > 127).astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+    allowed = fm > 127
+    face = cv2.erode(allowed.astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
     if face.sum() < 5000:
         sys.exit("paper_clean: the face mask is empty or too small")
     if a.mode == "poly":
@@ -152,8 +154,9 @@ def main(argv=None):
             sys.exit("--box is for --mode blocks; in poly mode the whole face is cleaned (use --keep to leave areas out)")
         for x0, y0, x1, y1 in keeps:
             face[max(y0 - 15, 0):y1 + 15, max(x0 - 15, 0):x1 + 15] = False
+            allowed[y0:y1, x0:x1] = False
         region = face
-        out = clean(rd, face, poly_field(face), 3)
+        out = clean(rd, face, poly_field(face), 3, allowed)
     else:
         if not boxes:
             sys.exit("--mode blocks needs at least one --box round a block of text")
@@ -169,7 +172,7 @@ def main(argv=None):
             r &= face
             if not r.any():
                 sys.exit(f"--box {','.join(map(str, b))} is not on the face")
-            part = clean(out, r, membrane(face, b), 6)
+            part = clean(out, r, membrane(face, b), 6, allowed)
             near = cv2.dilate(r.astype(np.uint8), np.ones((41, 41), np.uint8)) > 0
             out = np.where(near[..., None], part, out)
     cv2.imwrite(a.out, np.clip(out, 0, 255).astype(np.uint8), [cv2.IMWRITE_JPEG_QUALITY, 96])

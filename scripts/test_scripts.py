@@ -1679,6 +1679,19 @@ class PaperClean(Tmp):
         self.assertLess(np.abs(o[360:410, 100:540] - np.clip(src[360:410, 100:540], 0, 255)).mean(), 1.0)
         self.assertLess(self.band(o, 3, 20, (140, 185, 460, 315)), self.band(src, 3, 20, (140, 185, 460, 315)))
 
+    def test_an_object_cut_out_of_the_face_stays_as_it_is(self):
+        src = text_face(clouds=14)
+        src[180:330, 300:380] = (150, 90, 200)  # a sachet over the print, cut out of the face mask
+        m = np.zeros((480, 640), np.uint8)
+        m[60:420, 60:580] = 255
+        m[180:330, 300:380] = 0
+        render = self.save("r.png", src)
+        for mode, extra in (("poly", []), ("blocks", ["--box", "130,180,470,320"])):
+            out = os.path.join(self.dir.name, f"o_{mode}.png")
+            run_quiet(paper_clean.main, ["--render", render, "--out", out, "--face", self.save("f.png", m), "--mode", mode] + extra)
+            o = read_rgb(out)
+            self.assertLess(np.abs(o[180:330, 300:380] - np.clip(src[180:330, 300:380], 0, 255)).max(), 1.0, mode)
+
     def test_a_box_off_the_face_is_refused(self):
         render = self.save("r.png", text_face())
         msg = exit_message(paper_clean.main, ["--render", render, "--out", os.path.join(self.dir.name, "o.png"),
@@ -1714,6 +1727,15 @@ class DetailMerge(Tmp):
         hi = lambda a: a - blur(a)
         corr = np.corrcoef(hi(o)[60:420, 60:320].ravel(), hi(140 + detail)[60:420, 60:320].ravel())[0, 1]
         self.assertGreater(corr, 0.8)  # the final's detail
+
+    def test_a_final_that_moved_as_a_whole_is_refused(self):
+        rng = np.random.default_rng(4)
+        tex = np.asarray(Image.fromarray(rng.integers(0, 255, (120, 96), dtype=np.uint8)).resize((384, 480), Image.BICUBIC)).astype(float)
+        draft = np.repeat(tex[..., None], 3, 2)
+        final = np.roll(draft, 8, 1)  # the whole final moved 8 px: more than the flow clamp
+        msg = exit_message(detail_merge.main, ["--draft", self.save("d.png", draft), "--final", self.save("f.png", final),
+                                               "--out", os.path.join(self.dir.name, "o.png")])
+        self.assertIn("the final moved the composition", msg)
 
     def test_pictures_of_another_shape_are_refused(self):
         a = np.full((320, 256, 3), 128)
@@ -1757,6 +1779,18 @@ class PrintPatch(Tmp):
                                      "--mode", "disc", "--box", "120,120,280,280", "--occluder", self.save("occ.png", occ)])
         o = read_rgb(out)
         self.assertLess(np.abs(o[150:250, 240:260] - render[150:250, 240:260]).mean(), 1.0)
+
+    def test_disc_takes_the_black_from_the_badge_not_from_a_dark_object_in_front(self):
+        skel = self.badge([1, 1, 1, 1, 1], black=20)
+        render = self.badge([0, 0, 0, 0, 0], black=40)
+        render[:, 230:] = 5  # a dark sachet in front of the right part of the badge
+        occ = np.zeros((400, 400), np.uint8)
+        occ[:, 228:] = 255
+        out = os.path.join(self.dir.name, "o.png")
+        run_quiet(print_patch.main, ["--skel", self.save("s.png", skel), "--render", self.save("r.png", render), "--out", out,
+                                     "--mode", "disc", "--box", "120,120,280,280", "--occluder", self.save("occ.png", occ)])
+        o = read_rgb(out)
+        self.assertLess(abs(o[225:250, 160:200].mean() - 40), 4)  # the badge keeps its own black (40), not the sachet's (5)
 
     def test_disc_with_no_badge_in_the_box_is_refused(self):
         plain = np.full((400, 400, 3), 235)
