@@ -22,6 +22,10 @@ const USES: Record<string, string> = {
   "exposure.py": "One brightness gain on the whole picture, with the hue kept (--measure compares a product front with the picked draft). Never brighten one face or one object in code.",
   "patch_merge.py": "Keeps the real photo and takes from a render only the areas that had to change (--box, --ellipse), after it finds the render's small shift; it stops when the render moved the composition.",
   "lock_measure.py": "Measures the locked product in a draft or final against its lock skeleton (--mask, or --black and --white for the same plan on both backdrops): the width and height change and the shift of each side; it stops when the size changed by more than 1% and warns when the base moved.",
+  "detail_merge.py": "Keeps the draft's light and colour and takes only the fine detail (under --sigma px) from the high final, after a smooth flow puts the final on the draft; it stops when the final moved the composition. --draft-only keeps the draft in a masked area.",
+  "print_patch.py": "Puts a small printed area back from the real pack pixels of the lock skeleton where a render rewrote it: --mode disc for a badge with its own dark ground (--occluder for an object in front), --mode ink for small print on a plain face (the render's paper and light stay). It writes a before and after crop.",
+  "paper_clean.py": "Removes the grey clouds and the ink halos on the paper of a matte pack and keeps its card texture, its ink and the scene's light: --mode poly on a face in plain studio light, --mode blocks with a --box round each text block on a face with light patterns.",
+  "tone_match.py": "Gives one area of a render (--mask, or --box with --hue) the real colour of a sample in a brand photo (--ref-box), in Lab, and keeps its light pattern.",
   "requirements.txt": "The Python packages, for the setup script (Python 3.12 or newer).",
 };
 

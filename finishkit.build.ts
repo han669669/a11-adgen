@@ -19,6 +19,10 @@ export const FINISH_FILES = [
   "exposure.py",
   "patch_merge.py",
   "lock_measure.py",
+  "detail_merge.py",
+  "print_patch.py",
+  "paper_clean.py",
+  "tone_match.py",
   "requirements.txt",
 ] as const;
 

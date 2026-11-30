@@ -550,4 +550,19 @@ describe("engine v1 lessons of the Durian batch (owner, 28-11-2026)", () => {
     const final = text("final", { batchId: "e9da9734-b8aa-4495-af6b-5c2371273e30" });
     for (const t of ["scripts/lock_measure.py (WI19)", "for mood as well as edges"]) expect(final).toContain(t);
   });
+
+  it("serves the Dr. Ora batch lessons as WI29 to WI32 and names them in the wild and final prompts (owner, 30-11-2026)", () => {
+    const rules = houseRules("writer").rules;
+    for (const t of ["scripts/detail_merge.py", "scripts/print_patch.py", "scripts/paper_clean.py", "scripts/tone_match.py",
+      "Never smooth a whole face", "Never reprint a whole face from a shop packshot", "from the real logo's own alpha"]) expect(rules).toContain(t);
+    const text = (name: string, args: Record<string, string>) => {
+      const out = promptGet(name, args);
+      if (typeof out === "string") throw new Error(out);
+      return out.messages[0]!.content.text;
+    };
+    const wild = text("wild", { brand: "drora", batchId: "b0c7ee31-88a8-4aff-ab33-a152e0a53920" });
+    for (const t of ["scripts/tone_match.py (WI32)", "scripts/print_patch.py (WI30)", "(WI31)", "made from the real logo's alpha"]) expect(wild).toContain(t);
+    const final = text("final", { batchId: "b0c7ee31-88a8-4aff-ab33-a152e0a53920" });
+    for (const t of ["scripts/detail_merge.py first, WI29", "scripts/print_patch.py (WI30)", "scripts/paper_clean.py (WI31)"]) expect(final).toContain(t);
+  });
 });
