@@ -89,11 +89,29 @@ describe("engine v1: concepts and picks", () => {
 });
 
 describe("engine v1: pictures", () => {
-  it("needs a picked concept and no approved words", async () => {
+  it("drafts any concept of the batch with no approved words, but no idea of another batch", async () => {
+    // Owner, 30-11-2026 (Intact batch): "render all concepts since its a draft".
     const { env, id, ideas } = await withConcepts();
     await run(env, "ideas_pick", { batchId: id, ids: [ideas[0]!.id, ideas[1]!.id, ideas[2]!.id] });
     await expect(batch.copyApprovedCheck(env, id, ideas[0]!.id)).resolves.toEqual({ engine: 1 });
-    await expect(batch.copyApprovedCheck(env, id, ideas[5]!.id)).rejects.toThrow("is not picked");
+    await expect(batch.copyApprovedCheck(env, id, ideas[5]!.id)).resolves.toEqual({ engine: 1 });
+    const other = await withConcepts();
+    await expect(batch.copyApprovedCheck(env, id, other.ideas[0]!.id)).rejects.toThrow("No idea");
+  });
+
+  it("gives a final only to the 3 picked concepts: picks_save takes any draft, final_render refuses another concept (Devin Review)", async () => {
+    const { env, raw, id, ideas } = await withConcepts();
+    const ids = [ideas[0]!.id, ideas[1]!.id, ideas[2]!.id];
+    await run(env, "ideas_pick", { batchId: id, ids });
+    addDraft(raw, id, "r0", ids[0]!);
+    addDraft(raw, id, "r5", ideas[5]!.id);
+    await batch.ideasUpdate(env, [{ id: ids[0]!, finalPrompt: "Keep this photograph exactly; real layers, clean cut faces." }]);
+    // The board saves all his picks at once, also a draft of a concept that is not picked.
+    await batch.picksSave(env, id, [{ key: "renders/r0/0.jpg" }, { key: "renders/r5/0.jpg" }]);
+    await expect(batch.finalRender(env, id, "renders/r5/0.jpg")).rejects.toThrow("not picked now");
+    // The picks change after the pick: the old pick gets no final until its concept is picked again.
+    await batch.ideasUpdate(env, [{ id: ids[0]!, picked: false }, { id: ideas[5]!.id, picked: true }]);
+    await expect(batch.finalRender(env, id, "renders/r0/0.jpg")).rejects.toThrow("not picked now");
   });
 
   it("renders one low draft for each call, with no real-size rule in the prompt", async () => {
@@ -513,5 +531,23 @@ describe("engine v1 lessons of the Durian batch (owner, 28-11-2026)", () => {
     for (const t of ["cutout-scene", "scripts/patch_merge.py", "keep the exact composition; the top fifth stays plain", "is the final as it is (WI18)"]) expect(wild).toContain(t);
     const final = text("final", { batchId: "6dbef700-a167-4bc0-8be7-bdd76be7a52d" });
     expect(final).toContain("a chosen draft is the final as it is (WI18)");
+  });
+
+  it("serves the Intact batch lessons as WI19 to WI28 and names them in the wild and final prompts (owner, 30-11-2026)", () => {
+    const rules = houseRules("writer").rules;
+    for (const t of ["WI19: Measure the product in every draft and final", "WI20: The product is the hero", "WI21: Water obeys physics",
+      "WI22: The scene's medium shows on everything", "WI23: A dark product needs a mid-tone backdrop", "WI24: Each concept has a reason",
+      "WI25: Before a full redo", "WI26: Number the drafts", "WI27: Discards for the writer and the critic", "WI28: Drafts of more concepts",
+      "scripts/lock_measure.py", "more concepts when he asks, WI28", "gives the logo under APCA Lc 40"]) expect(rules).toContain(t);
+    const text = (name: string, args: Record<string, string>) => {
+      const out = promptGet(name, args);
+      if (typeof out === "string") throw new Error(out);
+      return out.messages[0]!.content.text;
+    };
+    const wild = text("wild", { brand: "intact", batchId: "e9da9734-b8aa-4495-af6b-5c2371273e30" });
+    for (const t of ["(WI24)", "(WI27)", "scripts/lock_measure.py", "(WI20)", "(WI21)", "(WI22)", "(WI23)", "never with the concept's number", "(WI25)", "(WI28)"])
+      expect(wild).toContain(t);
+    const final = text("final", { batchId: "e9da9734-b8aa-4495-af6b-5c2371273e30" });
+    for (const t of ["scripts/lock_measure.py (WI19)", "for mood as well as edges"]) expect(final).toContain(t);
   });
 });

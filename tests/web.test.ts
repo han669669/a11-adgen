@@ -157,6 +157,19 @@ describe("web app accounts", () => {
     expect((await call(env, path, { body: { picks: [] }, cookie })).status).toBe(200);
   });
 
+  it("takes up to 20 picks in one board save, as picks_save does (an engine 1 batch has up to 10 concepts, WI28)", async () => {
+    const { env } = makeEnv();
+    const cookie = cookieOf(await call(env, "/api/signup", { body: signupBody }));
+    const path = "/api/batches/11111111-1111-1111-1111-111111111111/picks";
+    const keys = (n: number) => [...Array(n)].map((_, i) => ({ key: `renders/dddddddd-0000-4000-8000-${String(i).padStart(12, "0")}/1.jpg` }));
+    const over = await call(env, path, { body: { picks: keys(21) }, cookie });
+    expect(over.status).toBe(400);
+    expect(await over.json()).toEqual({ error: "Pick 0 to 20 drafts (none clears the picks that have no final yet)." });
+    // Nine picks pass the limit; they reach picks_save, which refuses keys that are not drafts of the batch.
+    const nine = await call(env, path, { body: { picks: keys(9) }, cookie });
+    expect(((await nine.json()) as { error?: string }).error ?? "").not.toMatch(/^Pick 0 to/);
+  });
+
   it("refuses an over-long pick note with a 400 and keeps a note at the limit whole", async () => {
     const { env } = makeEnv();
     const B = "bbbbbbbb-0000-4000-8000-000000000001";

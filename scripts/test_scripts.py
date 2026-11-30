@@ -35,6 +35,7 @@ pack_check = load("pack_check")
 cap_check = load("cap_check")
 exposure = load("exposure")
 patch_merge = load("patch_merge")
+lock_measure = load("lock_measure")
 sys.path.insert(0, HERE)  # label_transfer imports shape_fix from its own folder, as in the finish kit
 shape_fix = load("shape_fix")
 label_transfer = load("label_transfer")
@@ -790,6 +791,18 @@ class LogoOnly(Tmp):
         self.assertIn("drop them for the logo only", exit_message(self.run_, "--logo", self.logo(), "--area", "0.1,0.1,0.9,0.3"))
         self.assertIn("drop them for the logo only", exit_message(self.run_, "--logo", self.logo(), "--family", "Inter"))
 
+    def test_a_logo_on_a_busy_or_low_contrast_backdrop_is_refused(self):
+        # Owner, 30-11-2026 (Intact batch): on a busy ice cave top the logo "can't really be seen at all".
+        busy = np.full((500, 400, 3), 220)
+        busy[:, ::6] = 60  # thin dark stripes everywhere, as icicles
+        self.assertIn("behind the logo is busy", exit_message(lambda: self.run_("--logo", self.logo(), src=self.save("busy.png", busy))))
+        dark = self.save("dark.png", np.full((500, 400, 3), (1, 39, 84)))  # the dark pool blue: a black logo gives Lc 0
+        self.assertIn("the logo is hard to see", exit_message(lambda: self.run_("--logo", self.logo(), src=dark)))
+        white = os.path.join(self.dir.name, "white.png")
+        Image.new("RGBA", (100, 40), (255, 255, 255, 255)).save(white)
+        out, msg = self.run_("--logo", white, src=dark)  # the kit's white logo on the same blue passes
+        self.assertIn("logo only", msg)
+
     def test_a_logo_too_near_the_edge_is_refused(self):
         self.assertIn("--min-margin", exit_message(self.run_, "--logo", self.logo(), "--logo-top", "0.01"))
         self.assertIn("--min-margin", exit_message(self.run_, "--logo", self.logo(), "--logo-width", "0.95"))
@@ -1519,6 +1532,83 @@ class CutoutScene(Tmp):
         ns = lambda surface: types.SimpleNamespace(packshot=src, box="2,2,38,38", surface=surface, keep=None, iter=5, out=out)
         self.assertIn("--surface", exit_message(product_lock.cutout_scene, ns(["0,0,90,9"])))
         self.assertIn("at least one --surface", exit_message(product_lock.cutout_scene, ns([])))
+
+
+
+class LockMeasure(Tmp):
+    # Owner, 30-11-2026 (Intact engine 1 batch): the product keeps its real size. One draft made the unit 3.8% too narrow.
+    def unit(self, x0=400, x1=620, y0=300, y1=1000, base_shift=0):
+        """A 1024x1280 grey picture with a dark unit, a light panel and a tray line (the edges the measure finds)."""
+        a = np.full((1280, 1024, 3), 150)
+        a[y0:y1 + base_shift, x0:x1] = 30
+        a[y0 + 80:y0 + 300, x0 + 40:x1 - 40] = 200  # the panel
+        a[y1 - 90 + base_shift:y1 - 80 + base_shift, x0:x1] = 230  # the tray line
+        return a
+
+    def run_(self, render):
+        lock = self.save("lock.png", self.unit())
+        mask = np.zeros((1280, 1024), np.uint8)
+        mask[300:1000, 400:620] = 255
+        mpath = os.path.join(self.dir.name, "mask.png")
+        Image.fromarray(mask).save(mpath)
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            lock_measure.main(["--lock", lock, "--mask", mpath, "--render", self.save("render.png", render)])
+        return buf.getvalue()
+
+    def test_the_same_product_passes(self):
+        self.assertIn("ok: the product keeps the size of its lock", self.run_(self.unit()))
+
+    def test_a_render_at_another_size_with_the_same_shape_is_scaled_first(self):
+        big = np.asarray(Image.fromarray(self.unit().astype("uint8")).resize((1536, 1920), Image.LANCZOS))
+        self.assertIn("width +0.0%, height +0.0%", self.run_(big))
+
+    def test_a_narrower_product_is_refused(self):
+        msg = exit_message(self.run_, self.unit(x1=612))  # 8 px of 220: 3.6% too narrow
+        self.assertIn("the product changed size: width -3.6%", msg)
+
+    def test_a_fixed_seam_does_not_hide_a_moved_outline(self):
+        # Devin Review: a bright seam that stays in place must not hold the right side at zero when the outline moves in.
+        # The outline is matched alone, so the narrower unit is refused (the seam can still pull the number).
+        def seamed(x1):
+            a = self.unit(x1=x1)
+            a[300:1000, 600:606] = 240
+            return a
+        lock = self.save("lock.png", seamed(620))
+        mask = np.zeros((1280, 1024), np.uint8)
+        mask[300:1000, 400:620] = 255
+        mpath = os.path.join(self.dir.name, "mask.png")
+        Image.fromarray(mask).save(mpath)
+        render = self.save("render.png", seamed(612))
+        msg = exit_message(lock_measure.main, ["--lock", lock, "--mask", mpath, "--render", render])
+        self.assertIn("the product changed size: width -", msg)
+
+    def test_a_black_and_white_pair_that_differs_only_in_shapes_is_refused(self):
+        lock = self.save("black.png", self.unit())
+        same = self.save("white.png", self.unit())  # a plan whose backdrop did not change: every pixel looks like product
+        msg = exit_message(lock_measure.main, ["--lock", lock, "--black", lock, "--white", same, "--render", lock])
+        self.assertIn("the mask covers 100% of the picture", msg)
+
+    def test_a_large_product_with_its_own_mask_is_measured(self):
+        # Devin Review: the 60% limit is for a black and white pair only; a mask of a large product is valid.
+        lock = self.save("lock.png", self.unit(x0=60, x1=960, y0=80, y1=1220))
+        mask = np.zeros((1280, 1024), np.uint8)
+        mask[80:1220, 60:960] = 255  # 78% of the picture
+        mpath = os.path.join(self.dir.name, "big.png")
+        Image.fromarray(mask).save(mpath)
+        with contextlib.redirect_stdout(io.StringIO()) as buf:
+            lock_measure.main(["--lock", lock, "--mask", mpath, "--render", lock])
+        self.assertIn("ok: the product keeps the size of its lock", buf.getvalue())
+
+    def test_a_moved_base_gets_a_warning(self):
+        out = self.run_(self.unit(base_shift=-5))  # 5 px of 700 (0.7%): the circled base moved about 0.9%
+        self.assertIn("warning: the base moved -5 px", out)
+        self.assertIn("ok:", out)
+
+    def test_a_render_with_no_product_is_refused(self):
+        self.assertIn("cannot find the product", exit_message(self.run_, np.full((1280, 1024, 3), 150)))
+
+    def test_a_render_of_another_shape_is_refused(self):
+        self.assertIn("does not have the shape", exit_message(self.run_, np.full((1024, 1024, 3), 150)))
 
 
 if __name__ == "__main__":

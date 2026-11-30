@@ -65,6 +65,11 @@ dark words on a light one, which the older WCAG ratio does not) of --color again
 each line (and each accent word, in --accent-color), and needs at least 40. On the B/SKIN batch the rejected dark words on sage gave Lc 32 to 38, and the lowest
 line of an approved final gave 43. The message says what white and near-black words would give, so choose light or dark
 words (and the matching logo) from it, or move the words onto another tone.
+
+A logo you can see (owner, 30-11-2026, Intact engine 1 batch: on a busy ice cave top the logo "can't really be seen at
+all"): with the logo alone (engine 1), the script stops when the box behind the logo has fine detail on more than 15% of
+its pixels (the ice cave top had 40%, the plain tops of the other drafts 0 to 2%), or when the logo's main ink gives
+under Lc 40 against the median backdrop colour behind it (the black logo on the dark pool gave 0, the white one 104).
 """
 import argparse
 import math
@@ -79,7 +84,8 @@ from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageFont, ImageStat
 
 FORMATS = ["JPEG", "PNG", "WEBP"]
 MAX_LINES = 3
-MIN_LC = 40  # APCA lightness contrast that every line of words needs (owner, 26-11-2026)
+MIN_LC = 40  # APCA lightness contrast that every line of words needs (owner, 26-11-2026), and the logo alone (30-11-2026)
+LOGO_BUSY = 0.15  # the largest share of fine detail behind a logo set alone (engine 1): the busy ice cave top gave 40%
 FOOT_MARGIN = 0.025  # the footnote is small: it may sit closer to the bottom edge than --min-margin (owner, 20-11-2026, the mirror ad)
 GOOGLE_CSS = "https://fonts.googleapis.com/css2?family={family}:wght@{wght}"
 FONT_HOST = "fonts.gstatic.com"
@@ -386,6 +392,28 @@ def place_logo(a, W, H, m):
     return logo, lx, ly
 
 
+def logo_check(im, logo, lx, ly):
+    """Engine 1 (owner, 30-11-2026, Intact batch: the logo "can't really be seen at all" on a busy ice cave top): the logo
+    needs a plain backdrop with contrast. Stops when the backdrop box behind the logo has fine detail on more than
+    LOGO_BUSY of its pixels, or when the logo's main ink colour gives under MIN_LC APCA against the median backdrop colour."""
+    box = (lx, ly, lx + logo.width - 1, ly + logo.height - 1)
+    share = busy_share(im, box)
+    if share > LOGO_BUSY:
+        sys.exit(f"the backdrop behind the logo is busy ({100 * share:.0f}% of its box has detail, more than {100 * LOGO_BUSY:.0f}%): "
+                 "keep the top fifth plain (house rule WI17) and render it again, or use a draft with a plain top")
+    back = backdrop_colour(im, box)
+    ink_mask = logo.getchannel("A").point(lambda v: 255 if v > 128 else 0)
+    if back is None or not ink_mask.getbbox():
+        return
+    ink = tuple(int(v) for v in ImageStat.Stat(logo.convert("RGB"), mask=ink_mask).median)  # the median of each channel: the main ink
+    lc = apca_lc(ink, back)
+    if abs(lc) < MIN_LC:
+        light, dark = apca_lc((255, 255, 255), back), apca_lc((20, 20, 20), back)
+        sys.exit(f"the logo is hard to see: its ink ({'%02X%02X%02X' % ink}) on the backdrop behind it ({'%02X%02X%02X' % back}) gives APCA Lc {abs(lc):.0f}, "
+                 f"under {MIN_LC}. A white logo would give Lc {abs(light):.0f}, a near-black logo Lc {abs(dark):.0f}: use the kit's other logo "
+                 "(the light one on a dark backdrop), or render a plain tone of more contrast behind it")
+
+
 def logo_only(a):
     """Engine 1 (house rules WI): the kit logo with no words, with the same edge checks."""
     m = a.min_margin
@@ -394,6 +422,7 @@ def logo_only(a):
     im = open_picture(a.src)
     W, H = im.size
     logo, lx, ly = place_logo(a, W, H, m)
+    logo_check(im, logo, lx, ly)
     im.paste(logo, (lx, ly), logo)
     im.save(a.out, quality=95)
     print(f"{a.out}: logo only, {logo.width}px wide at {100 * ly / H:.1f}% from the top")
