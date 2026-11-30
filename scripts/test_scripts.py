@@ -36,6 +36,10 @@ cap_check = load("cap_check")
 exposure = load("exposure")
 patch_merge = load("patch_merge")
 lock_measure = load("lock_measure")
+paper_clean = load("paper_clean")
+detail_merge = load("detail_merge")
+print_patch = load("print_patch")
+tone_match = load("tone_match")
 sys.path.insert(0, HERE)  # label_transfer imports shape_fix from its own folder, as in the finish kit
 shape_fix = load("shape_fix")
 label_transfer = load("label_transfer")
@@ -1609,6 +1613,231 @@ class LockMeasure(Tmp):
 
     def test_a_render_of_another_shape_is_refused(self):
         self.assertIn("does not have the shape", exit_message(self.run_, np.full((1024, 1024, 3), 150)))
+
+
+def run_quiet(fn, argv):
+    with contextlib.redirect_stdout(io.StringIO()) as buf:
+        fn(argv)
+    return buf.getvalue()
+
+
+def read_rgb(path):
+    return np.asarray(Image.open(path).convert("RGB")).astype(float)
+
+
+def text_face(size=(480, 640), paper=235, clouds=0.0, seed=1):
+    """A white face with lines of dark bars (the print), fine texture, and dark clouds of about 15 px when clouds > 0."""
+    rng = np.random.default_rng(seed)
+    h, w = size
+    a = np.full((h, w), float(paper))
+    a += rng.normal(0, 1.5, (h, w))  # the card texture
+    if clouds:
+        n = rng.normal(0, 1, (h // 8 + 1, w // 8 + 1))
+        n = np.asarray(Image.fromarray(((n - n.min()) / (n.max() - n.min()) * 255).astype("uint8")).resize((w, h), Image.BICUBIC)) / 255.0
+        a -= clouds * n
+    for row in range(200, 320, 30):
+        for x in range(150, 450, 14):
+            a[row:row + 12, x:x + 7] = 80  # the letters
+    return np.repeat(a[..., None], 3, 2)
+
+
+class PaperClean(Tmp):
+    # Owner, 30-11-2026 (Dr. Ora engine 1 batch): grey clouds between the letters; keep the card texture and the light.
+    def face_mask(self, x0=60, y0=60, x1=580, y1=420, size=(480, 640)):
+        m = np.zeros(size, np.uint8)
+        m[y0:y1, x0:x1] = 255
+        return self.save("face.png", m)
+
+    @staticmethod
+    def band(img, lo, hi, box):
+        x0, y0, x1, y1 = box
+        g = img.mean(2)
+        b = np.asarray(Image.fromarray(g.astype("uint8")).filter(ImageFilter.GaussianBlur(lo))).astype(float) - \
+            np.asarray(Image.fromarray(g.astype("uint8")).filter(ImageFilter.GaussianBlur(hi))).astype(float)
+        return b[y0:y1, x0:x1].std()
+
+    def test_poly_removes_the_clouds_and_keeps_the_texture_and_the_ink(self):
+        src = text_face(clouds=14)
+        render = self.save("r.png", src)
+        out = os.path.join(self.dir.name, "o.png")
+        run_quiet(paper_clean.main, ["--render", render, "--out", out, "--face", self.face_mask(), "--mode", "poly"])
+        o = read_rgb(out)
+        plain = (100, 340, 540, 400)  # below the print
+        self.assertLess(self.band(o, 3, 20, plain), 0.5 * self.band(src, 3, 20, plain))  # the clouds go
+        fine = lambda im: (im.mean(2) - np.asarray(Image.fromarray(im.mean(2).astype("uint8")).filter(ImageFilter.GaussianBlur(1.5))))[340:400, 100:540].std()
+        self.assertGreater(fine(o), 0.5 * fine(src))  # the card texture stays
+        self.assertLess(o[205:210, 152:155].mean(), 120)  # the ink stays dark
+
+    def test_blocks_keep_the_light_outside_the_box(self):
+        src = text_face(clouds=14)
+        src[330:420, :] += 12  # a light pattern below the print, outside the box
+        render = self.save("r.png", src)
+        out = os.path.join(self.dir.name, "o.png")
+        run_quiet(paper_clean.main, ["--render", render, "--out", out, "--face", self.face_mask(), "--mode", "blocks",
+                                      "--box", "130,180,470,320"])
+        o = read_rgb(out)
+        self.assertLess(np.abs(o[360:410, 100:540] - np.clip(src[360:410, 100:540], 0, 255)).mean(), 1.0)
+        self.assertLess(self.band(o, 3, 20, (140, 185, 460, 315)), self.band(src, 3, 20, (140, 185, 460, 315)))
+
+    def test_an_object_cut_out_of_the_face_stays_as_it_is(self):
+        src = text_face(clouds=14)
+        src[180:330, 300:380] = (150, 90, 200)  # a sachet over the print, cut out of the face mask
+        m = np.zeros((480, 640), np.uint8)
+        m[60:420, 60:580] = 255
+        m[180:330, 300:380] = 0
+        render = self.save("r.png", src)
+        for mode, extra in (("poly", []), ("blocks", ["--box", "130,180,470,320"])):
+            out = os.path.join(self.dir.name, f"o_{mode}.png")
+            run_quiet(paper_clean.main, ["--render", render, "--out", out, "--face", self.save("f.png", m), "--mode", mode] + extra)
+            o = read_rgb(out)
+            self.assertLess(np.abs(o[180:330, 300:380] - np.clip(src[180:330, 300:380], 0, 255)).max(), 1.0, mode)
+
+    def test_a_box_off_the_face_is_refused(self):
+        render = self.save("r.png", text_face())
+        msg = exit_message(paper_clean.main, ["--render", render, "--out", os.path.join(self.dir.name, "o.png"),
+                                              "--face", self.face_mask(), "--mode", "blocks", "--box", "590,430,630,470"])
+        self.assertIn("is not on the face", msg)
+
+    def test_a_face_mask_of_another_size_is_refused(self):
+        render = self.save("r.png", text_face())
+        msg = exit_message(paper_clean.main, ["--render", render, "--out", os.path.join(self.dir.name, "o.png"),
+                                              "--face", self.face_mask(size=(400, 640)), "--mode", "poly"])
+        self.assertIn("must be the same size", msg)
+
+
+class DetailMerge(Tmp):
+    # Owner, 30-11-2026: the high final lost the draft's sun patterns; keep the draft's light, the final's fine detail.
+    def test_the_light_comes_from_the_draft_and_the_detail_from_the_final(self):
+        rng = np.random.default_rng(3)
+        h, w = 480, 384
+        yy, xx = np.mgrid[0:h, 0:w]
+        light = 120 + 60 * np.exp(-((xx - 200) ** 2 + (yy - 240) ** 2) / (2 * 60.0 ** 2))  # the draft's sun patch
+        detail = np.zeros((h, w))
+        detail[::6, :] = 25  # fine stripes (the print and the ribs)
+        detail += rng.normal(0, 3, (h, w))
+        final = np.repeat((140 + detail)[..., None], 3, 2)  # flat light, sharp detail
+        draft_big = np.repeat(light[..., None], 3, 2)
+        draft = np.asarray(Image.fromarray(draft_big.astype("uint8")).resize((256, 320), Image.LANCZOS))
+        out = os.path.join(self.dir.name, "o.png")
+        msg = run_quiet(detail_merge.main, ["--draft", self.save("d.png", draft), "--final", self.save("f.png", final), "--out", out])
+        self.assertIn("ok:", msg)
+        o = read_rgb(out).mean(2)
+        blur = lambda a: np.asarray(Image.fromarray(np.clip(a, 0, 255).astype("uint8")).filter(ImageFilter.GaussianBlur(8))).astype(float)
+        self.assertLess(np.abs(blur(o) - blur(light))[60:420, 60:320].mean(), 4)  # the draft's light
+        hi = lambda a: a - blur(a)
+        corr = np.corrcoef(hi(o)[60:420, 60:320].ravel(), hi(140 + detail)[60:420, 60:320].ravel())[0, 1]
+        self.assertGreater(corr, 0.8)  # the final's detail
+
+    def test_a_final_that_moved_as_a_whole_is_refused(self):
+        rng = np.random.default_rng(4)
+        tex = np.asarray(Image.fromarray(rng.integers(0, 255, (120, 96), dtype=np.uint8)).resize((384, 480), Image.BICUBIC)).astype(float)
+        draft = np.repeat(tex[..., None], 3, 2)
+        final = np.roll(draft, 8, 1)  # the whole final moved 8 px: more than the flow clamp
+        msg = exit_message(detail_merge.main, ["--draft", self.save("d.png", draft), "--final", self.save("f.png", final),
+                                               "--out", os.path.join(self.dir.name, "o.png")])
+        self.assertIn("the final moved the composition", msg)
+
+    def test_pictures_of_another_shape_are_refused(self):
+        a = np.full((320, 256, 3), 128)
+        b = np.full((300, 300, 3), 128)
+        msg = exit_message(detail_merge.main, ["--draft", self.save("d.png", a), "--final", self.save("f.png", b),
+                                               "--out", os.path.join(self.dir.name, "o.png")])
+        self.assertIn("do not have the same shape", msg)
+
+
+class PrintPatch(Tmp):
+    # Owner, 30-11-2026: the high final invented the award badge text on all 4 finals and garbled the sachet's small print.
+    @staticmethod
+    def badge(pattern, cx=200, cy=200, paper=235, black=20, size=(400, 400)):
+        a = np.full(size + (3,), float(paper))
+        yy, xx = np.mgrid[0:size[0], 0:size[1]]
+        a[(xx - cx) ** 2 + (yy - cy) ** 2 < 60 ** 2] = black
+        for i, on in enumerate(pattern):  # white marks inside the disc (the badge's words)
+            if on:
+                a[cy - 30 + 12 * i:cy - 24 + 12 * i, cx - 35:cx + 35] = 230
+        return a
+
+    def test_disc_puts_the_real_badge_back_at_the_render_shift(self):
+        skel = self.badge([1, 0, 1, 0, 1])
+        render = self.badge([0, 1, 0, 1, 0], cx=203, cy=202, paper=215, black=30)  # wrong words, moved, other light
+        out = os.path.join(self.dir.name, "o.png")
+        msg = run_quiet(print_patch.main, ["--skel", self.save("s.png", skel), "--render", self.save("r.png", render),
+                                           "--out", out, "--mode", "disc", "--box", "120,120,280,280"])
+        self.assertIn("shift 3,2", msg)
+        o = read_rgb(out)
+        self.assertGreater(o[202 - 30 + 1:202 - 24 - 1, 203 - 30:203 + 30].mean(), 150)  # the real first mark, at the shift
+        self.assertLess(o[202 - 18 + 1:202 - 12 - 1, 203 - 30:203 + 30].mean(), 80)  # the invented mark is gone
+
+    def test_disc_keeps_an_object_in_front(self):
+        skel = self.badge([1, 1, 1, 1, 1])
+        render = self.badge([0, 0, 0, 0, 0])
+        render[:, 230:] = (180, 160, 140)  # a sachet in front of the right part
+        occ = np.zeros((400, 400), np.uint8)
+        occ[:, 228:] = 255
+        out = os.path.join(self.dir.name, "o.png")
+        run_quiet(print_patch.main, ["--skel", self.save("s.png", skel), "--render", self.save("r.png", render), "--out", out,
+                                     "--mode", "disc", "--box", "120,120,280,280", "--occluder", self.save("occ.png", occ)])
+        o = read_rgb(out)
+        self.assertLess(np.abs(o[150:250, 240:260] - render[150:250, 240:260]).mean(), 1.0)
+
+    def test_disc_takes_the_black_from_the_badge_not_from_a_dark_object_in_front(self):
+        skel = self.badge([1, 1, 1, 1, 1], black=20)
+        render = self.badge([0, 0, 0, 0, 0], black=40)
+        render[:, 230:] = 5  # a dark sachet in front of the right part of the badge
+        occ = np.zeros((400, 400), np.uint8)
+        occ[:, 228:] = 255
+        out = os.path.join(self.dir.name, "o.png")
+        run_quiet(print_patch.main, ["--skel", self.save("s.png", skel), "--render", self.save("r.png", render), "--out", out,
+                                     "--mode", "disc", "--box", "120,120,280,280", "--occluder", self.save("occ.png", occ)])
+        o = read_rgb(out)
+        self.assertLess(abs(o[225:250, 160:200].mean() - 40), 4)  # the badge keeps its own black (40), not the sachet's (5)
+
+    def test_disc_with_no_badge_in_the_box_is_refused(self):
+        plain = np.full((400, 400, 3), 235)
+        msg = exit_message(print_patch.main, ["--skel", self.save("s.png", plain), "--render", self.save("r.png", plain),
+                                              "--out", os.path.join(self.dir.name, "o.png"), "--mode", "disc", "--box", "100,100,300,300"])
+        self.assertIn("no dark badge", msg)
+
+    def test_ink_swaps_the_garbled_print_and_keeps_the_paper(self):
+        skel = np.full((300, 300, 3), (200, 205, 235), float)  # a pink sachet with the real print
+        render = np.full((300, 300, 3), (215, 225, 230), float)  # a cream sachet: some letters right, some garbled
+        for k, x in enumerate(range(60, 240, 12)):
+            skel[100:110, x:x + 6] = (60, 60, 70)
+            if k % 3:
+                render[100:110, x:x + 6] = 70
+            else:
+                render[100:110, x + 7:x + 10] = 70  # a garbled letter
+        out = os.path.join(self.dir.name, "o.png")
+        msg = run_quiet(print_patch.main, ["--skel", self.save("s.png", skel), "--render", self.save("r.png", render),
+                                           "--out", out, "--mode", "ink", "--box", "40,80,260,160", "--search", "3"])
+        self.assertIn("shift 0,0", msg)
+        o = read_rgb(out)
+        self.assertGreater(o[102:108, 67:70].mean(), 200)  # the garbled letter is gone
+        self.assertLess(o[102:108, 61:65].mean(), 130)  # the real letter is in
+        self.assertLess(np.abs(o[140:150, 60:240].mean(axis=(0, 1)) - render[140:150, 60:240].mean(axis=(0, 1))).max(), 3)  # cream paper
+
+
+class ToneMatch(Tmp):
+    # Owner, 30-11-2026: the drink must be the colour a buyer gets. Model amber (222,122,22); brand photo (219,138,75).
+    def test_the_area_takes_the_real_colour(self):
+        render = np.full((300, 300, 3), (200, 210, 230), float)
+        rng = np.random.default_rng(5)
+        render[100:220, 100:200] = np.array([222, 122, 22]) + rng.normal(0, 6, (120, 100, 1))  # RGB order (PIL)
+        ref = np.full((200, 200, 3), (219, 138, 75), float) + rng.normal(0, 4, (200, 200, 1))
+        out = os.path.join(self.dir.name, "o.png")
+        msg = run_quiet(tone_match.main, ["--render", self.save("r.png", render), "--ref", self.save("ref.png", ref),
+                                          "--ref-box", "50,50,150,150", "--box", "80,80,220,240", "--hue", "5,25", "--out", out])
+        self.assertIn("real photo", msg)
+        o = read_rgb(out)
+        self.assertLess(np.abs(o[110:210, 110:190].mean(axis=(0, 1)) - np.array([219, 138, 75])).max(), 6)
+        self.assertLess(np.abs(o[10:60, 10:60] - render[10:60, 10:60]).max(), 1)  # the rest stays
+
+    def test_a_box_with_no_pixel_of_the_hue_is_refused(self):
+        render = np.full((200, 200, 3), (120, 160, 220), float)  # blue only
+        msg = exit_message(tone_match.main, ["--render", self.save("r.png", render), "--ref", self.save("ref.png", render),
+                                             "--ref-box", "0,0,50,50", "--box", "10,10,190,190", "--hue", "5,25",
+                                             "--out", os.path.join(self.dir.name, "o.png")])
+        self.assertIn("no pixel of hue", msg)
 
 
 if __name__ == "__main__":
