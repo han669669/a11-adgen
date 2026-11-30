@@ -183,7 +183,7 @@ const SECTIONS: readonly Section[] = [
       "An edit pass on a liked render (\"keep this photograph exactly; remove X\") keeps everything but X.",
       "When the owner changes a fact of a picked rough (a sealed pouch, a small portion), each draft that edits that rough starts its prompt with the change (\"Keep this photograph. Change only: the pouch is sealed; four pieces.\"). Check each draft for the change.",
       "A final that needs more than one repair is drafted again with a simpler scene.",
-      "Never move or resize the product in code where it casts a shadow near another object: the seams show (owner, 30-11-2026, Zaccha: \"bad job\"). Use the code layout as the reference and render the whole scene again. A shift of the whole photo with the plain wall extended is fine on a plain backdrop.",
+      "Never move or resize the product in code where it casts a shadow near another object: the seams show (owner, 30-11-2026, Zaccha: \"bad job\"). Render the whole scene again, with the code layout as the guide for the places (a glossy or rounded product keeps its real photo as its reference, D10). A shift of the whole photo with the plain wall extended is fine on a plain backdrop.",
     ],
   },
   {
